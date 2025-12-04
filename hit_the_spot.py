@@ -4,37 +4,78 @@ from mbot_bridge.api import MBot
 
 
 def drive_to_pose(goal_x, goal_y, goal_theta, robot):
-    """TODO: (P2.1) Implement your code to drive to the goal pose,
-    [goal_x, goal_y, goal_theta].
+    """Drive to the goal pose [goal_x, goal_y, goal_theta] using odometry
+    feedback and simple proportional control."""
+    def wrap_angle(angle):
+        return (angle + np.pi) % (2 * np.pi) - np.pi
 
-    HINT: Use robot.read_odometry() to get a list of length 3 containing the
-    robot's odometry [x, y, theta]. The odometry frame is the pose the robot
-    is in at the start of this script."""
-    pass
+    def clamp(value, limit):
+        return max(-limit, min(limit, value))
+
+    pos_tolerance = 0.05  # meters
+    theta_tolerance = np.deg2rad(5)  # radians
+    k_translation = 0.8
+    k_rotation = 1.5
+    max_linear_speed = 0.3  # m/s
+    max_ang_speed = 1.2  # rad/s
+    control_dt = 0.05
+
+    while True:
+        odom = robot.read_odometry()
+        if len(odom) < 3:
+            time.sleep(control_dt)
+            continue
+
+        x, y, theta = odom
+        dx = goal_x - x
+        dy = goal_y - y
+        distance = np.hypot(dx, dy)
+
+        # Convert position error into the robot frame so vx, vy make sense.
+        err_x_body = np.cos(theta) * dx + np.sin(theta) * dy
+        err_y_body = -np.sin(theta) * dx + np.cos(theta) * dy
+        heading_error = wrap_angle(goal_theta - theta)
+
+        if distance < pos_tolerance and abs(heading_error) < theta_tolerance:
+            robot.stop()
+            return [x, y, theta]
+
+        vx_cmd = clamp(k_translation * err_x_body, max_linear_speed)
+        vy_cmd = clamp(k_translation * err_y_body, max_linear_speed)
+        wz_cmd = clamp(k_rotation * heading_error, max_ang_speed)
+
+        robot.drive(vx_cmd, vy_cmd, wz_cmd)
+        time.sleep(control_dt)
 
 
 robot = MBot()
-# TODO: Declare any other variables you might need here.
+# Gains and parameters are set inside drive_to_pose().
 
 # Reset the robot odometry to zero at the beginning of the run.
 robot.reset_odometry()
 
-"""
-TODO: (P2.1) Call your function drive_to_pose() to drive to a sequence of
-goal points.
+goals = [
+    (0.5, 0.0, 0.0),
+    (0.5, 0.5, np.pi / 2.0),
+    (0.0, 0.0, 0.0),
+]
 
-HINT: If you want your robot to stop for a while after reaching a goal,
-you might find the function time.sleep(secs) useful.
-
-HINT: You should use the drive_to_pose() function you will write, passing
-it the target x, y and theta, and the robot object. For example, to go
-to position (2, 3) with angle 0, do:
-
-  drive_to_pose(2, 3, 0, robot);
-
-"""
+for idx, (gx, gy, gtheta) in enumerate(goals, start=1):
+    final_pose = drive_to_pose(gx, gy, gtheta, robot)
+    print(
+        f"Reached goal {idx}: target=({gx:.2f}, {gy:.2f}, {gtheta:.2f}) "
+        f"odom=({final_pose[0]:.2f}, {final_pose[1]:.2f}, {final_pose[2]:.2f})"
+    )
+    time.sleep(0.5)
 
 # Stop the robot before exiting.
 robot.stop()
 
-# TODO: Print out the robot's final odometry before exiting.
+final_odom = robot.read_odometry()
+if len(final_odom) >= 3:
+    print(
+        f"Final odometry: x={final_odom[0]:.3f}, y={final_odom[1]:.3f}, "
+        f"theta={final_odom[2]:.3f}"
+    )
+else:
+    print("Final odometry unavailable.")
